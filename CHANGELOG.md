@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6 — 2026-12-12
+
+- Codex: auto switch no longer cuts a running `codex exec` short (for example a task Claude Code
+  delegated): until the account in use is really used up, the switch waits for the run to end, and the
+  tooltip says so. At 100% it switches anyway.
+- Codex: the switch message now says that new `codex exec` / `codex` runs use the new account at once;
+  only the Codex panel in VS Code needs a reload. `agentPool.codex.reloadAfterSwitch: "never"` drops the
+  reload offer for people who use Codex only through the CLI.
+
 ## 0.2.5 — 2026-11-26
 
 - Fix: switching accounts failed with "Could not identify the Claude login in use yet" when a login

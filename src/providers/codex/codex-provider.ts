@@ -10,6 +10,7 @@ import { cliTerminal } from "../cli-locator";
 import { accountsOf, lockAccount, Place, Provider, ProviderContext, SwitchOutcome, waitFor } from "../provider";
 import { codexIdentity, fetchCodexUsage, isCodexTokenExpiring, refreshCodex } from "./codex-api";
 import { authFile, codexHome, configuredStore, findCodexBinary } from "./codex-paths";
+import { codexExecRunning } from "./codex-runs";
 
 /**
  * Codex accounts: one login in `$CODEX_HOME/auth.json`. A running Codex keeps its login in
@@ -55,6 +56,11 @@ export class CodexProvider implements Provider {
     return fetchCodexUsage(auth);
   }
 
+  /** A `codex exec` run (e.g. one Claude Code delegated) is going on. */
+  busy(): Promise<boolean> {
+    return codexExecRunning();
+  }
+
   async switchTo(account: AccountMeta): Promise<SwitchOutcome> {
     assertFileStore();
     const current = readAuth();
@@ -88,9 +94,14 @@ export class CodexProvider implements Provider {
       writeAuth(incoming);
       wrote = true;
     });
+    // `codex exec` and new `codex` runs read auth.json when they start; only the Codex panel (and a
+    // running `codex`) keeps the old account until restarted.
+    const askReload = vscode.workspace.getConfiguration("agentPool").get<string>("codex.reloadAfterSwitch", "ask") !== "never";
     return {
-      needsReload: wrote,
-      notes: wrote ? ["Running Codex sessions keep the old account until restarted (reload the window; restart `codex` in terminals)."] : [],
+      needsReload: wrote && askReload,
+      notes: wrote
+        ? ["New `codex exec` / `codex` runs use it right away; the Codex panel in VS Code keeps the old account until the window reloads (restart a running `codex` in terminals)."]
+        : [],
     };
   }
 

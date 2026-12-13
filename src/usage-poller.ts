@@ -251,6 +251,16 @@ export class UsagePoller {
       this.service.log(`[claude] switch waits for the handoff (${decision.usedPercent}%)`);
       return;
     }
+    if (decision.action === "switch" && (decision.reason === "preferred" || decision.usedPercent < 100)) {
+      // Not used up yet: a switch now would stop a `codex exec` run mid-way (Codex refuses a login
+      // replaced under it). Wait for it to end; at 100% the switch goes on regardless.
+      if (await this.service.providers.get(provider)?.busy?.().catch(() => false)) {
+        const text = `Waiting for the running \`codex exec\` to finish before switching (${decision.usedPercent}% used).`;
+        this.service.autoNote.set(provider, text);
+        this.service.log(`[${provider}] ${text}`);
+        return;
+      }
+    }
     if (decision.action === "switch" && !this.manages(provider)) {
       return; // leadership moved while reading usage
     }

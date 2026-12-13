@@ -181,7 +181,10 @@ session — set the setting to `[]` to share nothing.
 
 ## Codex
 
-The login is `~/.codex/auth.json` (`CODEX_HOME` respected; only the `file` credential store is supported). A running Codex keeps its login until restarted, so a switch offers **Reload Window**; restart `codex` in terminals yourself.
+The login is `~/.codex/auth.json` (`CODEX_HOME` respected; only the `file` credential store is supported). A running Codex keeps its login until restarted — Codex refuses a different account under a running process — so:
+
+- **`codex exec` / new `codex` runs** (for example tasks Claude Code delegates) use the new account on their next start: nothing to reload. Auto switch waits for a running `codex exec` to finish unless the account is fully used up, so a run is not cut short; one that stopped on its limit continues with `codex exec resume <session-id>`.
+- **The Codex panel in VS Code** needs **Reload Window** (offered after a switch). Using Codex only through the CLI? Set `agentPool.codex.reloadAfterSwitch` to `never`.
 
 ## Adding accounts
 

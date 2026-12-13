@@ -2,7 +2,7 @@
   "name": "agent-pool",
   "displayName": "AgentPool — AI Account Switcher",
   "description": "Switch Claude Code & Codex accounts in one click, see every account's quota on hover, and auto-switch before you hit a limit.",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "publisher": "tranhoaihung",
   "license": "MIT",
   "repository": {
@@ -397,6 +397,19 @@
           "default": 300,
           "minimum": 120,
           "description": "How often the Codex account in use reads its usage (halved near the threshold, never under 2 minutes)."
+        },
+        "agentPool.codex.reloadAfterSwitch": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "never"
+          ],
+          "default": "ask",
+          "enumDescriptions": [
+            "Offer Reload Window after a Codex switch (the Codex panel in VS Code needs it to use the new account).",
+            "Never: you use Codex through `codex exec` / the CLI (e.g. delegated by Claude Code), which picks the new account up on its next run."
+          ],
+          "description": "After switching Codex: offer to reload the window for the Codex panel, or not."
         },
         "agentPool.claude.sharedItems": {
           "type": "array",

@@ -44,6 +44,8 @@ export interface Provider {
   heldElsewhere?(): Promise<string | undefined>;
   /** The account the terminal uses (Claude), shown as "in terminal". */
   terminalAccountId?(): Promise<string | undefined>;
+  /** Work going on that a switch which can wait should not cut short (Codex: a `codex exec` run). */
+  busy?(): Promise<boolean>;
   /** Periodic upkeep (leader window), e.g. keeping a shared login in sync. */
   maintain?(): Promise<void>;
   /** Signs in to another account without touching the one in use. */
