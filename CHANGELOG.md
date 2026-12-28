@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.7 — 2026-12-21
+
+- **Claude Code now binds a conversation to the account it began with**: after any switch, even within
+  one organization, the conversation stops ("This session can't continue on your current sign-in"). The
+  work now goes on in a new conversation that starts from a **handoff**:
+  - A few points before the limit, Claude writes a handoff (goal, progress, exact next step, decisions;
+    your latest requests, files changed and `git status` are added). Asked for every Claude switch, not
+    only across organizations.
+  - After the switch, each window whose project has a handoff opens a new conversation on the new
+    account that starts from it (`agentPool.claude.handoff.newConversation`, default `auto`). Other windows
+    of the group only show a short status bar note; the window that switched does not repeat itself.
+  - A handoff belongs to the switch it was written for: one written when the account then recovered is
+    dropped, and one group's handoff never starts another group's conversation.
+  - Default handoff mode is now `newConversation`; `compact` stays available (/compact, then *Continue in
+    a copy* carries only the summary).
+- The default auto switch threshold is now **100%**: any switch ends the conversation, so each account
+  is used fully. A threshold you set yourself is kept.
+- Account groups: the handoff hooks are added to a group's own `settings.json`, and switch requests are
+  kept per login slot, so groups never ask each other's sessions for a handoff.
+
 ## 0.2.6 — 2026-12-12
 
 - Codex: auto switch no longer cuts a running `codex exec` short (for example a task Claude Code

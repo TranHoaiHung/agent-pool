@@ -24,6 +24,8 @@ export class AccountService {
   settings?: { autoSaveLogins(): boolean };
   /** When this window's extension host started (a reload restarts it). */
   private readonly startedAt = Date.now();
+  /** When this window last started a switch (it then already told the person about it). */
+  lastLocalSwitchAt = 0;
   /** This window's Claude account group: the only Claude accounts it shows, uses and switches. */
   group = DEFAULT_GROUP;
   /** The group this window's workspace is assigned to now (differs from `group` until a reload). */
@@ -232,11 +234,16 @@ export class AccountService {
       throw new Error("A switch is already under way.");
     }
     this.switching.add(account.provider);
+    this.lastLocalSwitchAt = Date.now(); // before the pool write other listeners react to
     try {
       const fromId = this.active.get(account.provider);
       const lane = this.lane(account.provider);
       const previous = this.pool.get().lastSwitch[lane];
       const outcome = await this.providers.get(account.provider)!.switchTo(account);
+      if (account.provider === "claude" && fromId && fromId !== id) {
+        // Claude Code binds a conversation to the account it began with.
+        outcome.notes.push("Conversations begun on the previous account cannot continue on this one: start a new conversation (or \"Continue in a copy\" in the old one).");
+      }
       await this.pool.mutate((data) => {
         data.lastSwitch[lane] = {
           at: Date.now(),

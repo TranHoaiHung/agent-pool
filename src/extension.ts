@@ -8,6 +8,7 @@ import { groupName } from "./core/groups";
 import { poolHome, PoolStore } from "./core/pool-store";
 import { VsSecretVault } from "./core/secret-vault";
 import { ClaudeProvider } from "./providers/claude/claude-provider";
+import { globalSlot } from "./providers/claude/claude-paths";
 import { VscodeScope } from "./providers/claude/vscode-scope";
 import { WindowGroup } from "./providers/claude/window-group";
 import { CodexProvider } from "./providers/codex/codex-provider";
@@ -77,29 +78,50 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.commands.executeCommand("setContext", "agentPool.reloadPending", service.pendingReload("claude"));
   };
 
-  const handoff = new HandoffController(context, log);
+  // Handoff requests and hooks belong to the login slot this window's Claude Code runs on.
+  const handoff = new HandoffController(context, log, () => scope.effectiveDir() ?? globalSlot().dir);
   void handoff.sync();
-  // Handoff and compaction signals come from sessions running the hooks in ~/.claude/settings.json,
-  // i.e. the default group's: a window of an isolated group never acts on them.
-  if (win.isDefault()) {
-    context.subscriptions.push(handoff.watchCompaction(() => void poller?.switchNow("claude", "compacted near the limit")));
-  }
+  context.subscriptions.push(handoff.watchCompaction(() => void poller?.switchNow("claude", "compacted near the limit")));
   service.onSwitched((provider) => {
-    const result = provider === "claude" && win.isDefault() ? handoff.onSwitched() : undefined;
-    if (!result || service.pendingReload("claude")) {
-      return; // a window that must reload first gets its new conversation after the reload
+    if (provider === "claude") {
+      handoff.onSwitched();
     }
-    const open = () => vscode.commands.executeCommand("claude-vscode.newConversation").then(undefined, (e: Error) => log(`new conversation: ${e.message}`));
-    if (!result.handoff) {
-      void vscode.window.showInformationMessage(`AgentPool: ${result.note}`);
+  });
+  // Every window of the group learns of a Claude switch from the pool (the leader made it):
+  // its sessions on the old account are now locked by Claude Code, so it says so and, when a
+  // handoff waits for one of its folders, opens a new conversation that starts from it.
+  let seenSwitchAt = pool.get().lastSwitch[service.lane("claude")]?.at ?? 0;
+  pool.onChange(() => {
+    const last = pool.get().lastSwitch[service.lane("claude")];
+    if (!last || last.at <= seenSwitchAt) {
       return;
     }
+    seenSwitchAt = last.at;
+    const from = last.fromId ? service.account(last.fromId) : undefined;
+    const to = service.account(last.toId);
+    if (!from || !to || from.id === to.id || service.pendingReload("claude")) {
+      return;
+    }
+    // The window that switched already showed its own message; it still opens the conversation.
+    const mine = Date.now() - service.lastLocalSwitchAt < 60_000;
+    const folders = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath);
+    const result = handoff.afterSwitch(from.label, to.label, last.at, folders);
+    if (!result.handoff) {
+      // No work of this window's project to carry over: a quiet note, not a toast in every window.
+      if (!mine) {
+        vscode.window.setStatusBarMessage(`$(info) AgentPool: Claude ${from.label} → ${to.label}; conversations begun on ${from.label} must start anew`, 30_000);
+      }
+      return;
+    }
+    const open = () => vscode.commands.executeCommand("claude-vscode.newConversation").then(undefined, (e: Error) => log(`new conversation: ${e.message}`));
     const mode = handoff.newConversationMode();
     if (mode === "auto") {
       void open();
       void vscode.window.showInformationMessage(`AgentPool: ${result.note} Opened a new conversation — type "continue".`);
     } else if (mode === "ask") {
       void vscode.window.showInformationMessage(`AgentPool: ${result.note}`, "New conversation").then((c) => c && open());
+    } else {
+      void vscode.window.showInformationMessage(`AgentPool: ${result.note}`);
     }
   });
   let poller: UsagePoller | undefined;
@@ -113,8 +135,7 @@ export function activate(context: vscode.ExtensionContext): void {
         (provider, needsReload, message) => void reportOutcome({ needsReload, notes: [] }, message, provider),
         (message) => void vscode.window.showWarningMessage(message),
         (provider) => leader.isLeader() && (provider === "claude" || win.isDefault()),
-        // The handoff hooks live in ~/.claude/settings.json, which an isolated group does not share.
-        win.isDefault() ? handoff : undefined
+        handoff
       );
       poller.onReloadNeeded = (provider) => {
         // At most every 10 minutes: the account is at its limit and only a reload unblocks it.

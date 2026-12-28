@@ -5,7 +5,7 @@
  * Any failure exits 0 with no output, so a broken handoff never blocks Claude.
  */
 import { execFileSync } from "child_process";
-import { compactReminder, markCompacted, onStop, takeHandoff } from "./handoff-files";
+import { compactReminder, markCompacted, onStop, sessionSlot, takeHandoff } from "./handoff-files";
 import { factsMarkdown, readTranscriptFacts } from "./transcript";
 
 interface HookInput {
@@ -32,12 +32,13 @@ async function main(): Promise<void> {
   const mode = process.argv[2];
   const input = await readStdin();
   const projectDir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+  const slot = sessionSlot(); // the login this session runs on: only its switch concerns it
   if (mode === "stop") {
     // Transcript facts are read only when a handoff reply is being saved (it is cheap otherwise).
     const saving = input.last_assistant_message?.includes("agentpool-handoff") === true;
     const extra = saving ? factsMarkdown(readTranscriptFacts(input.transcript_path)) : "";
-    const reason = onStop(projectDir, input.stop_hook_active === true, input.last_assistant_message, Date.now(), extra);
-    const reminder = compactReminder();
+    const reason = onStop(slot, projectDir, input.stop_hook_active === true, input.last_assistant_message, Date.now(), extra);
+    const reminder = compactReminder(slot);
     if (reason) {
       process.stdout.write(JSON.stringify({ decision: "block", reason }));
     } else if (reminder && input.stop_hook_active !== true) {
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
   } else if (mode === "session-start" && input.source === "compact") {
     // Right after /compact (or auto-compaction): tell AgentPool to switch now, and give the
     // summary back the facts a summary tends to lose.
-    if (markCompacted(projectDir)) {
+    if (markCompacted(slot, projectDir)) {
       const facts = factsMarkdown(readTranscriptFacts(input.transcript_path));
       const header = "AgentPool: this conversation was compacted before switching Claude accounts. Facts kept verbatim:";
       process.stdout.write([header, facts, gitSnapshot(projectDir)].filter(Boolean).join("\n\n"));

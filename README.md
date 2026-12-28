@@ -22,7 +22,7 @@ Manage several **Claude Code** and **Codex** accounts in VS Code:
 - **Hover** the status bar to see every account's quota (5-hour, weekly, per model) and reset times.
 - **Switch** with one click from the tooltip, the editor title icon, the AgentPool view, or `AgentPool: Switch account`.
 - **Priority order**: drag accounts in the AgentPool view (or use ↑/↓). Auto switch walks this order, e.g. B → A → C.
-- **Auto switch** before the account in use runs out (default 95%), and back to a higher-priority account once it has room again.
+- **Auto switch** when the account in use runs out, and back to a higher-priority account once it has room again. Work in progress goes on in a new conversation that starts from a handoff ([why](#when-the-account-runs-out-mid-task)).
 - **Account groups**: company projects on company accounts, personal projects on personal ones — in parallel windows, with your personal setup kept out of company sessions. [How →](#account-groups-company-and-personal-projects-side-by-side)
 
 ## How it looks
@@ -51,43 +51,44 @@ Manage several **Claude Code** and **Codex** accounts in VS Code:
 
 Signed in to another account later (`/login`, `codex login`)? AgentPool saves it on its own.
 
-## Long sessions across organizations
+## When the account runs out mid-task
 
-Switching to an account in **another organization** means Claude cannot reuse its earlier thinking
-("Claude can't use thinking from another organization") and rereads the whole conversation — slow and
-costly on a long session. AgentPool keeps you in the **same conversation** (compact mode, default):
+Claude Code binds a conversation to the account it began with: after **any** switch — even to another
+account of the same organization — that conversation cannot go on ("This session can't continue on your
+current sign-in"). Its own **Continue in a copy** resends the whole history on the new account. AgentPool
+makes the work go on without that:
 
-1. Near the limit (default 90% when switching at 95%), AgentPool asks you to run `/compact`:
-   a **Compact now** button copies it and focuses Claude, and a reminder appears in the Claude panel
-   after each reply.
-2. Right after the compaction AgentPool switches accounts. The summary also gets your **latest
-   requests verbatim**, the **files changed** and the current `git status`.
-3. Keep typing in the same conversation: its first reply reads the short summary, not the whole history.
+1. A few points before the limit (default 95% when switching at 100%), Claude is asked — once, after its
+   current reply — for a **handoff**: goal, what is done, what is in progress, the exact next step,
+   decisions and pitfalls. Your **latest requests verbatim**, the **files changed** and `git status` are
+   added automatically.
+2. When the account is used up, AgentPool switches to the next one. In every window whose project has a
+   handoff, a **new conversation** opens on the new account and starts from it: type "continue".
+3. The old conversation stays readable. Claude Code lets it go on once its own account is in use again
+   (switch back by hand, or AgentPool returns to a higher-priority account once it has room).
 
-No compaction by the threshold? AgentPool switches anyway — the conversation still continues, its first
-reply just rereads the history. Switching within one organization needs none of this.
-
-Prefer a fresh conversation instead? Set `agentPool.claude.handoff.mode` to `newConversation`: Claude
-writes a handoff and the next conversation starts from it.
+Prefer to keep the old conversation? Set `agentPool.claude.handoff.mode` to `compact`: AgentPool reminds you
+to run `/compact` near the limit and switches right after, so **Continue in a copy** carries only the
+summary.
 
 It uses two official [Claude Code hooks](https://code.claude.com/docs/en/hooks) (Stop, SessionStart),
-added to `~/.claude/settings.json` only after you agree once; your other hooks are left as they are.
-Turn it off with `agentPool.claude.handoff.enabled` (the hooks are removed). The hooks read only local
-files (the session transcript, `git status`); nothing is sent anywhere.
+added to Claude Code's `settings.json` (and an account group's own) only after you agree once; your other
+hooks are left as they are. Turn it off with `agentPool.claude.handoff.enabled` (the hooks are removed).
+The hooks read only local files (the session transcript, `git status`); nothing is sent anywhere.
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| `agentPool.autoSwitch.thresholdPercent` | 95 | Switch away when the **5-hour** limit reaches this share (50–100). Also: `AgentPool: Set auto-switch threshold`, or click the % in the tooltip. |
+| `agentPool.autoSwitch.thresholdPercent` | 100 | Switch away when the **5-hour** limit reaches this share (50–100). Any switch ends Claude Code's use of a conversation, so the default uses each account fully. Also: `AgentPool: Set auto-switch threshold`, or click the % in the tooltip. |
 | `agentPool.autoSwitch.weeklyThresholdPercent` | 98 | Same for **weekly / per-model** limits (never below the 5-hour one): 60% of a week still leaves plenty of room. |
 | `agentPool.autoSwitch.enabled` | on | Auto switch on/off. |
 | `agentPool.autoSaveLogins` | on | Save the account you sign in to automatically. |
 | `agentPool.claude.pollIntervalSeconds` / `agentPool.codex.pollIntervalSeconds` | 300 | How often the account in use reads its quota (halved near the threshold). |
 | `agentPool.idlePollMinutes` | 30 | How often accounts not in use read their quota. |
-| `agentPool.claude.handoff.enabled` / `.marginPercent` | on / 5 | Long-session help when switching to another organization, starting this many points before the threshold. |
-| `agentPool.claude.handoff.mode` | compact | `compact` (same conversation, /compact before the switch) or `newConversation`. |
-| `agentPool.claude.handoff.newConversation` | off | newConversation mode only: `ask` (button) or `auto`. |
+| `agentPool.claude.handoff.enabled` / `.marginPercent` | on / 5 | Handoff before a Claude switch, asked this many points before the threshold. |
+| `agentPool.claude.handoff.mode` | newConversation | `newConversation` (a new conversation starts from a handoff) or `compact` (/compact before the switch, then *Continue in a copy*). |
+| `agentPool.claude.handoff.newConversation` | auto | After a switch, in windows with a handoff: `auto` opens the new conversation, `ask` offers a button, `off` only tells you. |
 | `agentPool.claude.switchTerminalToo` | off | Switch the terminal's `claude` too (see below). |
 | `agentPool.claude.groupSharedItems` | agents, commands, skills | What an account group's slot shares from `~/.claude` (see [Account groups](#account-groups-company-and-personal-projects-side-by-side)). |
 | `agentPool.claude.groupMcpServers` | `["*"]` | Which global MCP servers an account group gets: `*` all, a name, `!name` to leave one out. |
@@ -103,7 +104,7 @@ To remove an account: 🗑 on its row in the AgentPool view or in the quick view
 | off (default) | Only Claude Code **inside VS Code**. It gets its own `CLAUDE_CONFIG_DIR` (`~/.agent-pool/claude-vscode`, Keychain item `Claude Code-credentials-<hash>`). `claude` in iTerm/Terminal keeps its account. |
 | on | The system login (Keychain `Claude Code-credentials`): every `claude` in every terminal **and** VS Code. |
 
-The VS Code slot links your `~/.claude` items (CLAUDE.md, agents, skills, commands, hooks, settings, plugins, projects…) so your config stays the same; only the login and `.claude.json` are separate. The first switch into the slot, and switching back to the terminal's account, need one window reload. Later switches are picked up by running sessions within ~35 s.
+The VS Code slot links your `~/.claude` items (CLAUDE.md, agents, skills, commands, hooks, settings, plugins, projects…) so your config stays the same; only the login and `.claude.json` are separate. The first switch into the slot, and switching back to the terminal's account, need one window reload. Later switches need none: new conversations use the new account at once (a conversation that began on the previous account cannot continue — see [When the account runs out mid-task](#when-the-account-runs-out-mid-task)).
 
 When VS Code and the terminal use the same account, AgentPool keeps their two copies of the login on
 one generation (it renews early and copies any newer token across), since a refresh token can only be
@@ -174,8 +175,7 @@ session — set the setting to `[]` to share nothing.
   a group's window, AgentPool asks you to reload. After a Claude Code update, `/status` is a quick check.
 - A window keeps its group until it reloads: a running session never changes account mid-way.
 - With groups, `agentPool.claude.switchTerminalToo` is ignored (each window keeps its own login).
-- Long-session help (`/compact` reminder, handoff) stays with Default: its hooks live in
-  `~/.claude/settings.json`.
+- The handoff works in every group: AgentPool adds its hooks to the group's own `settings.json`.
 - Codex is not grouped: its quota is read and auto-switched by a Default window.
 - No VS Code profile is needed.
 

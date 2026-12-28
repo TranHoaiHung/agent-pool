@@ -2,7 +2,7 @@
   "name": "agent-pool",
   "displayName": "AgentPool — AI Account Switcher",
   "description": "Switch Claude Code & Codex accounts in one click, see every account's quota on hover, and auto-switch before you hit a limit.",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publisher": "tranhoaihung",
   "license": "MIT",
   "repository": {
@@ -374,11 +374,11 @@
         },
         "agentPool.autoSwitch.thresholdPercent": {
           "type": "number",
-          "default": 95,
+          "default": 100,
           "minimum": 50,
           "maximum": 100,
           "order": 2,
-          "markdownDescription": "Switch away when the **5-hour** limit of the account in use reaches this share (50–100, default 95). Weekly and per-model limits use `agentPool.autoSwitch.weeklyThresholdPercent`. At 100 the switch happens only once the account is already refusing requests."
+          "markdownDescription": "Switch away when the **5-hour** limit of the account in use reaches this share (50–100, default 100). Claude Code ends a conversation's use of an account at any switch, so the default uses each account fully; a handoff is written a few points before (`agentPool.claude.handoff.marginPercent`). Weekly and per-model limits use `agentPool.autoSwitch.weeklyThresholdPercent`."
         },
         "agentPool.autoSwitch.returnToPreferred": {
           "type": "boolean",
@@ -485,14 +485,14 @@
         "agentPool.claude.handoff.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Before AgentPool switches Claude accounts, Claude writes a short **handoff** (goal, progress, exact next step) and the next conversation on the new account starts from it. Uses two Claude Code hooks (Stop, SessionStart) added to `~/.claude/settings.json` after you agree once."
+          "markdownDescription": "Before AgentPool switches Claude accounts, Claude writes a short **handoff** (goal, progress, exact next step) and a new conversation on the new account starts from it — Claude Code does not let a conversation continue on another account. Uses two Claude Code hooks (Stop, SessionStart) added to Claude Code's `settings.json` (and an account group's own) after you agree once."
         },
         "agentPool.claude.handoff.marginPercent": {
           "type": "number",
           "default": 5,
           "minimum": 1,
           "maximum": 30,
-          "description": "Ask for the handoff this many points before the auto switch threshold (e.g. 90% when switching at 95%)."
+          "description": "Ask for the handoff this many points before the auto switch threshold (e.g. 95% when switching at 100%)."
         },
         "agentPool.claude.handoff.newConversation": {
           "type": "string",
@@ -501,13 +501,13 @@
             "ask",
             "auto"
           ],
-          "default": "off",
+          "default": "auto",
           "enumDescriptions": [
-            "Offer a \"New conversation\" button (newConversation mode only)",
-            "Open a new Claude conversation automatically (newConversation mode only)",
-            "Do nothing"
+            "Do nothing (a note tells you a handoff is ready)",
+            "Offer a \"New conversation\" button",
+            "Open a new Claude conversation automatically"
           ],
-          "description": "After switching to an account in another organization: open a new Claude conversation that starts from the handoff."
+          "description": "After a Claude switch, in each window whose project has a handoff: open a new Claude conversation that starts from it."
         },
         "agentPool.claude.handoff.mode": {
           "type": "string",
@@ -515,12 +515,12 @@
             "compact",
             "newConversation"
           ],
-          "default": "compact",
+          "default": "newConversation",
           "enumDescriptions": [
-            "Near the limit, run /compact (AgentPool reminds you); AgentPool switches right after and the same conversation continues from its summary. Without a compaction it switches at the threshold anyway.",
-            "Claude writes a handoff reply near the limit; after the switch a new conversation starts from it."
+            "Near the limit, run /compact (AgentPool reminds you); AgentPool switches right after, and \"Continue in a copy\" carries only the summary to the new account.",
+            "Claude writes a handoff reply near the limit; after the switch a new conversation on the new account starts from it."
           ],
-          "description": "How a long session survives a switch to another organization."
+          "description": "How work goes on after a Claude switch (Claude Code does not let a conversation continue on another account)."
         },
         "agentPool.autoSaveLogins": {
           "type": "boolean",

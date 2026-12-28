@@ -243,7 +243,7 @@ export function registerCommands(
 
   reg("agentPool.setThreshold", async () => {
     const cfg = vscode.workspace.getConfiguration("agentPool");
-    const current = cfg.get<number>("autoSwitch.thresholdPercent") ?? 95;
+    const current = cfg.get<number>("autoSwitch.thresholdPercent") ?? 100;
     const value = await vscode.window.showInputBox({
       title: "Auto switch threshold",
       prompt: "Switch away when the 5-hour limit of the account in use reaches this share (50–100). Weekly limits have their own setting: agentPool.autoSwitch.weeklyThresholdPercent (default 98).",

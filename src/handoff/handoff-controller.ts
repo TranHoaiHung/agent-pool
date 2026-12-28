@@ -2,14 +2,17 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
-import { launchConfigDir, vscodeSlotDir } from "../providers/claude/claude-paths";
+import { launchConfigDir } from "../providers/claude/claude-paths";
 import {
   clearCompacted,
   clearRequest,
+  compactedFileName,
   compactedSince,
+  discardHandoffs,
   handoffCapturedSince,
   handoffDir,
   HandoffMode,
+  handoffWaiting,
   readRequest,
   writeRequest,
 } from "./handoff-files";
@@ -23,14 +26,24 @@ const HOLD_LIMIT_PERCENT = 99;
 /**
  * Handoff between Claude accounts: installs AgentPool's two Claude Code hooks (with the
  * person's consent, once), and raises/clears the "write a handoff" request around switches.
+ *
+ * Claude Code binds a session to the account it began with: after any switch, a session
+ * cannot go on (its own "Continue in a copy" resends the whole history). So before every switch
+ * Claude writes a handoff, and the new session on the new account starts from it.
  */
 export class HandoffController {
   private holdingSince?: number;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly log: (message: string) => void
+    private readonly log: (message: string) => void,
+    /** The login slot (Claude config dir) this window's Claude Code sessions run on. */
+    private readonly slotDir: () => string
   ) {}
+
+  private slot(): string {
+    return path.resolve(this.slotDir());
+  }
 
   enabled(): boolean {
     return vscode.workspace.getConfiguration("agentPool").get<boolean>("claude.handoff.enabled", true);
@@ -38,7 +51,7 @@ export class HandoffController {
 
   mode(): HandoffMode {
     const m = vscode.workspace.getConfiguration("agentPool").get<string>("claude.handoff.mode");
-    return m === "newConversation" ? "newConversation" : "compact";
+    return m === "compact" ? "compact" : "newConversation";
   }
 
   /**
@@ -49,13 +62,13 @@ export class HandoffController {
     fs.mkdirSync(handoffDir(), { recursive: true });
     let timer: NodeJS.Timeout | undefined;
     const watcher = fs.watch(handoffDir(), (_e, name) => {
-      if (name !== "compacted.json") {
+      if (name !== compactedFileName(this.slot())) {
         return;
       }
       clearTimeout(timer);
       timer = setTimeout(() => {
-        const request = readRequest();
-        if (request && compactedSince(request.at)) {
+        const request = readRequest(this.slot());
+        if (request && compactedSince(this.slot(), request.at)) {
           onCompacted();
         }
       }, 500);
@@ -94,23 +107,24 @@ export class HandoffController {
   }
 
   /**
-   * Called on every usage read of the Claude account in use. A handoff is asked only when the
-   * next account is in another organization: within one, the session keeps its thinking.
+   * Called on every usage read of the Claude account in use: near the threshold, with another
+   * account to go to, the sessions on this slot are asked for a handoff (any switch ends them).
    */
-  onActiveUsage(label: string, usedPercent: number, thresholdPercent: number, next: { exists: boolean; crossOrg: boolean }): void {
-    if (!this.active() || !next.exists || !next.crossOrg) {
+  onActiveUsage(label: string, usedPercent: number, thresholdPercent: number, next: { exists: boolean }): void {
+    if (!this.active() || !next.exists) {
       return;
     }
     if (usedPercent >= thresholdPercent - this.marginPercent()) {
-      if (!readRequest()) {
-        writeRequest(label, this.mode());
+      if (!readRequest(this.slot())) {
+        writeRequest(this.slot(), label, this.mode());
         this.log(`handoff requested (${this.mode()}): ${label} at ${usedPercent}%`);
         if (this.mode() === "compact") {
           void this.promptCompact(label, usedPercent);
         }
       }
-    } else if (readRequest()?.from === label) {
-      clearRequest(); // the account recovered (its window reset) before switching
+    } else if (readRequest(this.slot())?.from === label) {
+      clearRequest(this.slot()); // the account recovered (its window reset) before switching
+      discardHandoffs(this.slot()); // never start a later conversation from this stale one
     }
   }
 
@@ -119,9 +133,9 @@ export class HandoffController {
    * for at most five minutes and never past 99%, so a long turn does not lose it.
    */
   shouldHoldSwitch(usedPercent: number): boolean {
-    const request = readRequest();
+    const request = readRequest(this.slot());
     // Compact mode never waits: without a compaction by the threshold, the switch goes ahead.
-    if (!this.active() || !request || request.mode === "compact" || handoffCapturedSince(request.at) || usedPercent >= HOLD_LIMIT_PERCENT) {
+    if (!this.active() || !request || request.mode === "compact" || handoffCapturedSince(this.slot(), request.at) || usedPercent >= HOLD_LIMIT_PERCENT) {
       this.holdingSince = undefined;
       return false;
     }
@@ -133,37 +147,34 @@ export class HandoffController {
     return true;
   }
 
-  /** After a Claude switch: what to tell the person, and whether a new conversation should start. */
-  onSwitched(): { note: string; handoff: boolean } | undefined {
-    const pending = readRequest();
-    const compacted = pending ? compactedSince(pending.at) : false;
-    clearRequest();
-    clearCompacted();
+  /** The leader just switched this slot: the request is done. */
+  onSwitched(): void {
+    clearRequest(this.slot());
+    clearCompacted(this.slot());
     this.holdingSince = undefined;
-    if (!pending || !this.active()) {
-      return undefined;
+  }
+
+  /**
+   * In every window of the group, after a Claude switch away from an account: what to tell the
+   * person, and whether a handoff waits for one of this window's folders (a new conversation
+   * then starts from it).
+   */
+  afterSwitch(from: string, to: string, switchedAt: number, folders: string[]): { note: string; handoff: boolean } {
+    const handoff = this.active() && folders.some((f) => handoffWaiting(f, this.slot(), switchedAt - 2 * 3_600_000));
+    const head = `Claude switched ${from} → ${to}. Claude Code does not let a session that began on ${from} continue on ${to}.`;
+    if (handoff) {
+      return { handoff, note: `${head} A handoff of your work is ready: continue in a new conversation — it starts from it.` };
     }
-    if (pending.mode === "compact") {
-      return {
-        handoff: false,
-        note: compacted
-          ? "Switched right after the compaction: keep going in the same conversation — it continues from its summary."
-          : "Switched without a compaction: the same conversation continues, but its first reply rereads the history (slower, more tokens).",
-      };
-    }
-    const handoff = handoffCapturedSince(pending.at);
     return {
       handoff,
-      note: handoff
-        ? "Switched to another organization. A handoff of your work is ready: continue in a new Claude conversation so it starts from it instead of rereading the whole old one."
-        : "Switched to another organization before a handoff was written: a new conversation starts cheaper, the old one has to reread its history.",
+      note: `${head} Start a new conversation, or use "Continue in a copy" in the old one (it resends the whole history${this.mode() === "compact" ? "; after /compact only its summary" : ""}).`,
     };
   }
 
   /** Compact mode at the margin: one click copies /compact and focuses Claude's input. */
   private async promptCompact(label: string, usedPercent: number): Promise<void> {
     const choice = await vscode.window.showInformationMessage(
-      `AgentPool: Claude "${label}" is at ${usedPercent}%. Run /compact in Claude now — AgentPool switches accounts right after and the same conversation continues from its summary. Without it, the switch happens at the threshold anyway.`,
+      `AgentPool: Claude "${label}" is at ${usedPercent}%. Run /compact in Claude now — AgentPool switches accounts right after; then "Continue in a copy" carries only the summary to the new account. Without it, the switch happens at the threshold anyway.`,
       "Compact now"
     );
     if (choice === "Compact now") {
@@ -173,9 +184,9 @@ export class HandoffController {
     }
   }
 
-  /** "off" (default), "ask" or "auto": opening a new Claude conversation after such a switch. */
+  /** "auto" (default), "ask" or "off": opening a new Claude conversation after a switch with a handoff. */
   newConversationMode(): string {
-    return vscode.workspace.getConfiguration("agentPool").get<string>("claude.handoff.newConversation") ?? "off";
+    return vscode.workspace.getConfiguration("agentPool").get<string>("claude.handoff.newConversation") ?? "auto";
   }
 
   private async consent(): Promise<boolean> {
@@ -184,7 +195,7 @@ export class HandoffController {
       return saved === "yes";
     }
     const choice = await vscode.window.showInformationMessage(
-      "AgentPool handoff: before switching Claude accounts, Claude writes a short summary of the work in progress, and the next conversation on the new account starts from it. This adds two hooks (Stop, SessionStart) to ~/.claude/settings.json; your other hooks stay untouched.",
+      "AgentPool handoff: Claude Code does not let a conversation continue on another account. Before switching Claude accounts, Claude writes a short summary of the work in progress, and a new conversation on the new account starts from it. This adds two hooks (Stop, SessionStart) to Claude Code's settings.json; your other hooks stay untouched.",
       { modal: true },
       "Enable",
       "Not now"
@@ -197,14 +208,21 @@ export class HandoffController {
     return answer === "yes";
   }
 
-  /** ~/.claude/settings.json, plus the VS Code slot's own copy when it is not a link to it. */
+  /**
+   * ~/.claude/settings.json, plus this window's slot's own settings when it is not a link to it
+   * (an isolated account group keeps its own settings.json: its sessions need the hooks too).
+   */
   private settingsFiles(): string[] {
     const global = path.join(launchConfigDir() || path.join(os.homedir(), ".claude"), "settings.json");
-    const slot = path.join(vscodeSlotDir(), "settings.json");
+    const own = path.join(this.slot(), "settings.json");
     const files = [global];
     try {
-      if (fs.existsSync(slot) && fs.realpathSync(slot) !== fs.realpathSync(global) && fs.statSync(slot).ino !== fs.statSync(global).ino) {
-        files.push(slot);
+      if (!fs.existsSync(path.dirname(own)) || path.resolve(own) === path.resolve(global)) {
+        return files;
+      }
+      const linked = fs.existsSync(own) && (fs.realpathSync(own) === fs.realpathSync(global) || fs.statSync(own).ino === fs.statSync(global).ino);
+      if (!linked) {
+        files.push(own);
       }
     } catch {
       /* no slot yet */
